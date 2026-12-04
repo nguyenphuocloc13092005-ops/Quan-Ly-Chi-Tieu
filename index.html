@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Quản Lý Chi Tiêu — v5.0</title>
+
+  <meta name="application-name" content="Chi Tiêu">
+  <meta name="apple-mobile-web-app-title" content="Chi Tiêu">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+
+  <!-- TOP HEADER -->
+  <header class="app-header">
+    <div class="brand">
+      <img src="./icons/icon.svg" alt="Logo" class="brand-icon">
+      <span class="brand-title">Chi Tiêu</span>
+      <span class="brand-ver">v5.0</span>
+      <span class="sync-badge local-only" id="syncBadge">
+        <span class="sync-dot"></span>
+        <span id="syncBadgeText">Khởi tạo...</span>
+      </span>
+    </div>
+
+    <div class="header-controls">
+      <div class="month-nav" title="Chọn tháng làm việc">
+        <button type="button" class="icon-btn" id="prevMonthBtn" aria-label="Tháng trước">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <input type="month" class="month-input" id="monthPicker" aria-label="Tháng">
+        <button type="button" class="icon-btn" id="nextMonthBtn" aria-label="Tháng sau">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <button type="button" class="btn btn-sm btn-ghost" id="todayMonthBtn" style="border:none;padding:3px 7px">Hôm nay</button>
+      </div>
+
+      <button type="button" class="btn btn-sm btn-primary hidden" id="installAppBtn">Cài App</button>
+
+      <button type="button" class="account-btn" id="accountBtn">
+        <span class="account-avatar">?</span>
+        <span class="account-name">Tài khoản</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- DESKTOP TABS -->
+  <nav class="desktop-nav" aria-label="Điều hướng chính">
+    <div class="nav-tabs">
+      <button type="button" class="nav-tab active" data-tab="dashboard">Tổng quan & Giao dịch</button>
+      <button type="button" class="nav-tab" data-tab="savings">Quỹ Tiết Kiệm</button>
+      <button type="button" class="nav-tab" data-tab="settings">Danh mục & Ngân sách</button>
+      <button type="button" class="nav-tab" data-tab="data">Dữ liệu & Hệ thống</button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- AUTH / MODE BANNER -->
+    <section class="auth-banner hidden" id="authBanner">
+      <div class="auth-banner-text">
+        <h3 id="authBannerTitle"></h3>
+        <p id="authBannerDesc"></p>
+      </div>
+      <div class="auth-banner-actions">
+        <button type="button" class="btn btn-primary" id="bannerGoogleBtn">Đăng nhập bằng Google</button>
+        <button type="button" class="btn btn-secondary" id="bannerLocalBtn">Dùng tạm ngoại tuyến</button>
+        <button type="button" class="btn btn-primary hidden" id="bannerSetupBtn">Cấu hình Firebase</button>
+      </div>
+    </section>
+
+    <!-- TAB 1: DASHBOARD & TRANSACTIONS -->
+    <section class="tab-panel" id="panel-dashboard">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Tổng Thu Nhập</div>
+          <div class="kpi-value income" id="kpiIncomeVal">0 ₫</div>
+          <div class="kpi-sub" id="kpiIncomeSub">Thu nhập cố định tháng</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Đã Chi / Ngân Sách</div>
+          <div class="kpi-value expense" id="kpiExpenseVal">0 ₫</div>
+          <div class="progress-track"><div class="progress-fill" id="kpiExpenseBar" style="width:0%"></div></div>
+          <div class="kpi-sub" id="kpiExpenseSub">Đang tải...</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Còn Lại Thực Tế</div>
+          <div class="kpi-value balance" id="kpiBalanceVal">0 ₫</div>
+          <div class="kpi-sub" id="kpiBalanceSub">Số dư khả dụng</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Hạn Mức / Ngày</div>
+          <div class="kpi-value" id="kpiBurnVal">0 ₫/ngày</div>
+          <div class="kpi-sub" id="kpiBurnSub">Định mức chi tiêu mỗi ngày</div>
+        </div>
+
+        <div class="kpi-card clickable" id="kpiSavingsCard" title="Mở tab Quỹ tiết kiệm">
+          <div class="kpi-label">Tổng Quỹ Tiết Kiệm</div>
+          <div class="kpi-value savings" id="kpiSavingsVal">0 ₫</div>
+          <div class="kpi-sub" id="kpiSavingsSub">Xem các quỹ riêng →</div>
+        </div>
+      </div>
+
+      <div class="dashboard-grid">
+        <!-- LEFT COLUMN: QUICK ADD + TRANSACTION LIST -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>Sổ Giao Dịch</span>
+              <span class="brand-ver" id="txCountBadge">0 GD</span>
+            </div>
+            <div class="seg-tabs" id="txTypeFilters">
+              <button type="button" class="seg-tab active" data-filter-type="all">Tất cả</button>
+              <button type="button" class="seg-tab" data-filter-type="expense">Chi</button>
+              <button type="button" class="seg-tab" data-filter-type="income">Thu</button>
+            </div>
+          </div>
+
+          <form class="tx-form" id="txAddForm" autocomplete="off">
+            <div class="type-toggle">
+              <button type="button" class="type-btn active-expense" id="typeExpenseBtn">− Chi tiêu</button>
+              <button type="button" class="type-btn" id="typeIncomeBtn">+ Thu nhập thêm</button>
+            </div>
+
+            <div class="quick-chips-wrap">
+              <span class="quick-chips-label">Mẫu nhập nhanh (bấm + để ghi ngay)</span>
+              <div class="quick-chips" id="quickTemplatesBar"></div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="txName">Tên giao dịch</label>
+              <input class="form-input" id="txName" placeholder="vd: Ăn trưa, Cà phê..." required>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="txAmount">
+                <span>Số tiền (hỗ trợ 50k, 1.2tr, 35k+15k)</span>
+                <span class="parsed-hint" id="txAmountHint"></span>
+              </label>
+              <input class="form-input mono" id="txAmount" inputmode="text" placeholder="vd: 45k hoặc 150000" required>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="txCategory">Danh mục</label>
+              <select class="form-select" id="txCategory"></select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="txDate">Ngày</label>
+              <input class="form-input mono" id="txDate" type="date" required>
+            </div>
+
+            <div class="form-group full">
+              <label class="form-label" for="txNote">Ghi chú (tùy chọn)</label>
+              <input class="form-input" id="txNote" placeholder="Chi tiết thêm nếu cần...">
+            </div>
+
+            <div class="form-group full">
+              <button type="submit" class="btn btn-primary" style="width:100%">+ Ghi nhận giao dịch (Enter)</button>
+            </div>
+          </form>
+
+          <div class="tx-toolbar">
+            <div class="search-box">
+              <span class="search-icon">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </span>
+              <input class="form-input" id="txSearchInput" placeholder="Tìm theo tên, ghi chú, danh mục...">
+            </div>
+            <select class="form-select" id="txCatFilter"></select>
+          </div>
+
+          <div class="tx-list" id="txList"></div>
+        </div>
+
+        <!-- RIGHT COLUMN: ANALYTICS & CATEGORY LIMITS -->
+        <div class="stack-col">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Phân Tích Theo Danh Mục</span>
+            </div>
+            <div class="panel-body" id="catAnalyticsChart"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Hạn Mức Danh Mục Tháng</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-tab="settings">Điều chỉnh</button>
+            </div>
+            <div class="panel-body" id="catLimitsList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SAVINGS FUNDS -->
+    <section class="tab-panel hidden" id="panel-savings">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
+        <div>
+          <h2 style="font-size:17px;font-weight:700">Quỹ Tiết Kiệm Riêng</h2>
+          <p class="kpi-sub">Tách riêng các mục tiêu tích lũy (Quỹ dự phòng, Mua sắm lớn, Du lịch...) độc lập với chi tiêu hằng ngày.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="openCreateFundBtn">+ Tạo quỹ mới</button>
+      </div>
+
+      <div class="savings-summary-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Tổng Đã Tích Lũy</div>
+          <div class="kpi-value savings" id="savTotalCurrent">0 ₫</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tổng Mục Tiêu</div>
+          <div class="kpi-value" id="savTotalTarget">0 ₫</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tiến Độ Chung</div>
+          <div class="kpi-value income" id="savOverallPct">0%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Số Quỹ Đang Theo Dõi</div>
+          <div class="kpi-value" id="savFundCount">0 quỹ</div>
+        </div>
+      </div>
+
+      <div class="funds-grid" id="savingsFundsGrid"></div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Lịch Sử Nạp / Rút Quỹ</span>
+          <select class="form-select" id="savingsLogFilter" style="width:auto;min-width:160px"></select>
+        </div>
+        <div class="tx-list" id="savingsLogsList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SETTINGS & CATEGORIES -->
+    <section class="tab-panel hidden" id="panel-settings">
+      <div class="settings-grid">
+        <div class="stack-col">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Ngân Sách Tháng (<span id="settingsMonthLabel"></span>)</span>
+            </div>
+            <form class="panel-body" id="monthBudgetForm" style="display:flex;flex-direction:column;gap:12px">
+              <div class="form-group">
+                <label class="form-label" for="setMonthIncome">Thu nhập cố định (₫)</label>
+                <input class="form-input mono" id="setMonthIncome" placeholder="vd: 6500000 hoặc 6.5tr">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="setMonthBudget">Ngân sách chi tiêu tối đa (₫)</label>
+                <input class="form-input mono" id="setMonthBudget" placeholder="vd: 4000000 hoặc 4tr">
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2);cursor:pointer">
+                <input type="checkbox" id="setSaveAsDefault">
+                <span>Áp dụng làm mặc định cho các tháng mới chưa thiết lập</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Lưu ngân sách tháng</button>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Hạn Mức Chi Tiêu Từng Danh Mục</span>
+            </div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+              <form id="catLimitForm" style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end">
+                <div class="form-group">
+                  <label class="form-label" for="limitCatSelect">Danh mục</label>
+                  <select class="form-select" id="limitCatSelect"></select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="limitAmountInput">Hạn mức (₫)</label>
+                  <input class="form-input mono" id="limitAmountInput" placeholder="vd: 1.5tr">
+                </div>
+                <button type="submit" class="btn btn-primary">Lưu</button>
+              </form>
+              <div id="settingsLimitsList"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack-col">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Quản Lý Danh Mục Linh Hoạt</span>
+              <button type="button" class="btn btn-sm btn-primary" id="openAddCatBtn">+ Thêm danh mục</button>
+            </div>
+            <div class="panel-body" id="categoriesManageList"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Mẫu Nhập Nhanh</span>
+            </div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+              <form id="tplAddForm" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <input class="form-input" id="tplNameInput" placeholder="Tên (vd: Cà phê)" required>
+                <input class="form-input mono" id="tplAmountInput" placeholder="Số tiền (vd: 30k)" required>
+                <select class="form-select" id="tplCatSelect"></select>
+                <select class="form-select" id="tplTypeSelect">
+                  <option value="expense">Chi tiêu</option>
+                  <option value="income">Thu nhập</option>
+                </select>
+                <button type="submit" class="btn btn-secondary" style="grid-column:1 / -1">+ Thêm mẫu nhập nhanh</button>
+              </form>
+              <div id="templatesManageList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: DATA, BACKUP & SYSTEM -->
+    <section class="tab-panel hidden" id="panel-data">
+      <div class="data-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Sao Lưu & Xuất Dữ Liệu Cục Bộ</span>
+          </div>
+          <div class="panel-body" style="display:flex;flex-direction:column;gap:12px">
+            <p class="kpi-sub">Xuất toàn bộ giao dịch, ngân sách, danh mục và quỹ tiết kiệm về máy tính để lưu trữ an toàn hoặc mở bằng Excel.</p>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button type="button" class="btn btn-primary" id="exportJsonBtn">Xuất Backup JSON (Toàn bộ)</button>
+              <button type="button" class="btn btn-secondary" id="triggerImportBtn">Khôi phục từ JSON</button>
+              <input type="file" id="importJsonInput" accept="application/json,.json" class="hidden">
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;border-top:1px solid var(--border)">
+              <button type="button" class="btn btn-ghost" id="exportMonthCsvBtn">Xuất CSV tháng hiện tại (Excel)</button>
+              <button type="button" class="btn btn-ghost" id="exportAllCsvBtn">Xuất CSV tất cả các tháng</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Kết Nối Firebase & Tài Khoản Google</span>
+          </div>
+          <div class="panel-body" style="display:flex;flex-direction:column;gap:12px">
+            <div id="fbStatusText" style="font-size:13px"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button type="button" class="btn btn-primary hidden" id="dataSignInBtn">Đăng nhập Google</button>
+              <button type="button" class="btn btn-danger hidden" id="dataSignOutBtn">Đăng xuất Google</button>
+              <button type="button" class="btn btn-secondary" id="dataLocalModeBtn">Chạy ngoại tuyến cục bộ</button>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fbConfigInput">Dán Firebase Config (JSON hoặc object từ Firebase Console)</label>
+              <textarea class="code-box" id="fbConfigInput" rows="7" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-primary" id="saveFbConfigBtn">Lưu cấu hình & Kết nối</button>
+              <button type="button" class="btn btn-danger hidden" id="clearFbConfigBtn">Xóa cấu hình tạm</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="grid-column:1 / -1">
+          <div class="panel-header">
+            <span class="panel-title">Cài Đặt App (PWA) & Deploy Miễn Phí GitHub Pages</span>
+            <button type="button" class="btn btn-sm btn-primary hidden" id="dataInstallBtn">Cài App lên máy</button>
+          </div>
+          <div class="panel-body">
+            <ul class="checklist">
+              <li><strong>1. Firebase mới:</strong> Tạo project trên Firebase Console → bật <strong>Authentication → Google</strong> → thêm domain GitHub Pages (<code>ten-ban.github.io</code>) vào <em>Authorized domains</em>.</li>
+              <li><strong>2. Firestore Rules:</strong> Tạo Firestore Database và dán nội dung file <code>firestore.rules</code> (mỗi user chỉ đọc/ghi nhánh <code>users/{uid}/...</code> của chính mình).</li>
+              <li><strong>3. Deploy GitHub Pages:</strong> Đẩy toàn bộ thư mục <code>v5-pwa</code> lên repo GitHub → bật <strong>Settings → Pages → Deploy from branch (main)</strong>.</li>
+              <li><strong>4. Cài đặt Desktop/Mobile:</strong> Mở link GitHub Pages bằng Chrome/Edge (bấm biểu tượng Install trên thanh địa chỉ) hoặc Safari/Chrome điện thoại (<em>Thêm vào màn hình chính</em>). Xem chi tiết trong <code>README.md</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MOBILE BOTTOM NAV -->
+  <nav class="mobile-nav" aria-label="Điều hướng di động">
+    <button type="button" class="mobile-nav-btn active" data-tab="dashboard">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M3 7h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v0a2 2 0 0 1 2-2h4"/></svg>
+      <span>Giao dịch</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="savings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/></svg>
+      <span>Quỹ TK</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/></svg>
+      <span>Ngân sách</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="data">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+      <span>Dữ liệu</span>
+    </button>
+  </nav>
+
+  <!-- MODAL: EDIT TRANSACTION -->
+  <div class="modal-overlay" id="editTxModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title">Chỉnh Sửa Giao Dịch</span>
+        <button type="button" class="icon-btn" data-close-modal="editTxModal">✕</button>
+      </div>
+      <form id="editTxForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="editTxType">Loại</label>
+            <select class="form-select" id="editTxType">
+              <option value="expense">Chi tiêu</option>
+              <option value="income">Thu nhập</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editTxCategory">Danh mục</label>
+            <select class="form-select" id="editTxCategory"></select>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="editTxName">Tên giao dịch</label>
+            <input class="form-input" id="editTxName" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editTxAmount">Số tiền (₫)</label>
+            <input class="form-input mono" id="editTxAmount" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editTxDate">Ngày</label>
+            <input class="form-input mono" id="editTxDate" type="date" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="editTxNote">Ghi chú</label>
+            <input class="form-input" id="editTxNote">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="editTxModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE / EDIT SAVINGS FUND -->
+  <div class="modal-overlay" id="fundModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title" id="fundModalTitle">Tạo Quỹ Tiết Kiệm</span>
+        <button type="button" class="icon-btn" data-close-modal="fundModal">✕</button>
+      </div>
+      <form id="fundForm">
+        <div class="modal-body">
+          <div class="form-group full">
+            <label class="form-label" for="fundNameInput">Tên quỹ</label>
+            <input class="form-input" id="fundNameInput" placeholder="vd: Quỹ dự phòng, Mua Laptop..." required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fundTargetInput">Mục tiêu (₫)</label>
+            <input class="form-input mono" id="fundTargetInput" placeholder="vd: 20tr" required>
+          </div>
+          <div class="form-group" id="fundInitialGroup">
+            <label class="form-label" for="fundInitialInput">Số dư ban đầu (₫)</label>
+            <input class="form-input mono" id="fundInitialInput" placeholder="vd: 0 hoặc 2tr">
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="fundDeadlineInput">Hạn hoàn thành (tùy chọn)</label>
+            <input class="form-input mono" id="fundDeadlineInput" type="date">
+          </div>
+          <div class="form-group full">
+            <label class="form-label">Biểu tượng</label>
+            <div class="icon-picker-grid" id="fundIconPicker"></div>
+          </div>
+          <div class="form-group full">
+            <label class="form-label">Màu nhận diện</label>
+            <div class="color-swatches" id="fundColorPicker"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="fundModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu quỹ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: DEPOSIT / WITHDRAW SAVINGS -->
+  <div class="modal-overlay" id="savingsLogModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title" id="slogModalTitle">Nạp / Rút Quỹ</span>
+        <button type="button" class="icon-btn" data-close-modal="savingsLogModal">✕</button>
+      </div>
+      <form id="savingsLogForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="slogAmount">Số tiền (₫)</label>
+            <input class="form-input mono" id="slogAmount" placeholder="vd: 500k hoặc 2tr" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="slogDate">Ngày</label>
+            <input class="form-input mono" id="slogDate" type="date" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="slogNote">Ghi chú</label>
+            <input class="form-input" id="slogNote" placeholder="vd: Trích lương tháng...">
+          </div>
+          <label class="form-group full" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="slogSyncTx">
+            <span style="font-size:12.5px;color:var(--text-2)">Đồng thời ghi vào Sổ giao dịch tháng (Chi khi nạp / Thu khi rút)</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="savingsLogModal">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="slogSubmitBtn">Xác nhận</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE / EDIT CATEGORY -->
+  <div class="modal-overlay" id="categoryModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title" id="categoryModalTitle">Danh Mục</span>
+        <button type="button" class="icon-btn" data-close-modal="categoryModal">✕</button>
+      </div>
+      <form id="categoryForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="catNameInput">Tên danh mục</label>
+            <input class="form-input" id="catNameInput" placeholder="vd: Thú cưng, Quà tặng..." required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="catTypeInput">Loại</label>
+            <select class="form-select" id="catTypeInput">
+              <option value="expense">Chi tiêu</option>
+              <option value="income">Thu nhập</option>
+              <option value="both">Cả hai</option>
+            </select>
+          </div>
+          <div class="form-group full">
+            <label class="form-label">Biểu tượng</label>
+            <div class="icon-picker-grid" id="catIconPicker"></div>
+          </div>
+          <div class="form-group full">
+            <label class="form-label">Màu sắc</label>
+            <div class="color-swatches" id="catColorPicker"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="categoryModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu danh mục</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT BACKUP CONFIRM -->
+  <div class="modal-overlay" id="importConfirmModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title">Xác Nhận Khôi Phục Dữ Liệu</span>
+        <button type="button" class="icon-btn" data-close-modal="importConfirmModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group full">
+          <p style="font-size:13px;color:var(--text-2);margin-bottom:8px">Dữ liệu từ file sao lưu sẽ được nạp vào hệ thống:</p>
+          <pre class="code-box" id="importPreviewText" style="white-space:pre-wrap"></pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="importConfirmModal">Hủy</button>
+        <button type="button" class="btn btn-primary" id="confirmImportBtn">Tiến hành khôi phục</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastMsg"></span>
+    <button type="button" class="toast-undo hidden" id="toastUndoBtn">Hoàn tác</button>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
