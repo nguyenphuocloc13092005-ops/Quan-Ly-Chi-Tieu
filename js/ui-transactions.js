@@ -371,12 +371,20 @@ function renderKpis() {
   }
 
   // Savings KPI
-  const totalSaved = Store.savingsFunds.reduce((s, f) => s + Number(f.current || 0), 0);
+  const poolBal = Number(Store.savingsPool || 0);
+  const fundsSaved = Store.savingsFunds.reduce((s, f) => s + Number(f.current || 0), 0);
+  const totalSaved = poolBal + fundsSaved;
   const totalTarget = Store.savingsFunds.reduce((s, f) => s + Number(f.target || 0), 0);
   document.getElementById('kpiSavingsVal').textContent = fmt(totalSaved);
-  document.getElementById('kpiSavingsSub').textContent = Store.savingsFunds.length
-    ? `${Store.savingsFunds.length} quỹ • Mục tiêu ${fmtShort(totalTarget)}`
-    : 'Chưa có quỹ (bấm để tạo)';
+  let savSub = 'Chưa có quỹ (bấm để tạo)';
+  if (Store.savingsFunds.length || poolBal > 0) {
+    const parts = [];
+    if (Store.savingsFunds.length) parts.push(`${Store.savingsFunds.length} quỹ`);
+    if (poolBal > 0) parts.push(`Chờ phân bổ ${fmtShort(poolBal)}`);
+    else if (totalTarget > 0) parts.push(`Mục tiêu ${fmtShort(totalTarget)}`);
+    savSub = parts.join(' • ');
+  }
+  document.getElementById('kpiSavingsSub').textContent = savSub;
 }
 
 function renderTxList() {

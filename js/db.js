@@ -71,7 +71,8 @@ function emptyLocalStore() {
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     quickTemplates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     savingsFunds: [],
-    savingsLogs: []
+    savingsLogs: [],
+    savingsPool: 0
   };
 }
 
@@ -90,7 +91,8 @@ function loadLocalStore() {
       categories: Array.isArray(parsed.categories) && parsed.categories.length ? parsed.categories : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
       quickTemplates: Array.isArray(parsed.quickTemplates) ? parsed.quickTemplates : DEFAULT_TEMPLATES.map((t) => ({ ...t })),
       savingsFunds: Array.isArray(parsed.savingsFunds) ? parsed.savingsFunds : [],
-      savingsLogs: Array.isArray(parsed.savingsLogs) ? parsed.savingsLogs : []
+      savingsLogs: Array.isArray(parsed.savingsLogs) ? parsed.savingsLogs : [],
+      savingsPool: Math.max(0, Math.round(Number(parsed.savingsPool) || 0))
     };
   } catch {
     return emptyLocalStore();
@@ -115,6 +117,7 @@ export const Store = {
   quickTemplates: [],
   savingsFunds: [],
   savingsLogs: [],
+  savingsPool: 0,
 
   _app: null,
   _auth: null,
@@ -191,6 +194,7 @@ export const Store = {
     this.quickTemplates = DEFAULT_TEMPLATES.map((t) => ({ ...t }));
     this.savingsFunds = [];
     this.savingsLogs = [];
+    this.savingsPool = 0;
   },
 
   activateLocalMode() {
@@ -215,6 +219,7 @@ export const Store = {
     this.quickTemplates = [...db.quickTemplates].sort((a, b) => (a.order || 0) - (b.order || 0));
     this.savingsFunds = [...db.savingsFunds].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     this.savingsLogs = [...db.savingsLogs].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+    this.savingsPool = Math.max(0, Math.round(Number(db.savingsPool) || 0));
   },
 
   async signInWithGoogle() {
@@ -308,7 +313,14 @@ export const Store = {
       this._notifyState();
     }, (err) => console.error('savingsLogs snapshot err:', err));
 
-    this._unsubsGlobal = [unsubCats, unsubTpls, unsubMonths, unsubFunds, unsubLogs];
+    // Savings Pool (Unallocated total savings)
+    const unsubPool = onSnapshot(this._userDoc('savingsMeta', 'pool'), { includeMetadataChanges: true }, (snap) => {
+      this.savingsPool = snap.exists() ? Math.max(0, Math.round(Number(snap.data()?.balance) || 0)) : 0;
+      this._updateSyncFromSnap(snap);
+      this._notifyState();
+    }, (err) => console.error('savingsPool snapshot err:', err));
+
+    this._unsubsGlobal = [unsubCats, unsubTpls, unsubMonths, unsubFunds, unsubLogs, unsubPool];
     this._attachMonthTxListener();
   },
 
@@ -661,10 +673,17 @@ export const Store = {
     await batch.commit();
   },
 
-  async addSavingsLog({ fundId, amount, type, date, note, syncToMonthTx }) {
+  async addSavingsLog({ fundId, amount, type, date, note, syncToMonthTx, fromPool = false }) {
     const cleanAmt = Math.round(Number(amount));
     if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
       throw new Error('Số tiền không hợp lệ.');
+    }
+    if (type !== 'withdraw' && fromPool) {
+      return this.allocateFromPool({
+        allocations: [{ fundId, amount: cleanAmt }],
+        date,
+        note
+      });
     }
     const fund = this.savingsFunds.find((f) => f.id === fundId);
     if (!fund) throw new Error('Không tìm thấy quỹ tiết kiệm.');
@@ -736,26 +755,348 @@ export const Store = {
     await batch.commit();
   },
 
-  async deleteSavingsLog(logId) {
-    const log = this.savingsLogs.find((l) => l.id === logId);
-    if (!log) return;
-    const fund = this.savingsFunds.find((f) => f.id === log.fundId);
-
-    let nextCurrent = fund ? Number(fund.current || 0) : 0;
-    if (fund) {
-      nextCurrent = log.type === 'withdraw'
-        ? nextCurrent + Number(log.amount || 0)
-        : Math.max(0, nextCurrent - Number(log.amount || 0));
+  async depositSavingsBulk({ totalAmount, allocations = [], keepInPool = 0, date, note, syncToMonthTx }) {
+    const cleanTotal = Math.round(Number(totalAmount));
+    if (!Number.isFinite(cleanTotal) || cleanTotal <= 0) {
+      throw new Error('Tổng số tiền nạp không hợp lệ.');
     }
+    const cleanKeep = Math.round(Number(keepInPool) || 0);
+    if (!Number.isFinite(cleanKeep) || cleanKeep < 0) {
+      throw new Error('Số tiền giữ lại ở Quỹ Tổng không hợp lệ.');
+    }
+
+    const cleanAllocs = [];
+    let allocSum = 0;
+    for (const item of allocations) {
+      const amt = Math.round(Number(item?.amount));
+      if (!Number.isFinite(amt) || amt <= 0) {
+        throw new Error('Số tiền phân bổ cho quỹ không hợp lệ.');
+      }
+      const fund = this.savingsFunds.find((f) => f.id === item?.fundId);
+      if (!fund) {
+        throw new Error('Không tìm thấy quỹ tiết kiệm được chọn.');
+      }
+      cleanAllocs.push({ fund, amount: amt });
+      allocSum += amt;
+    }
+
+    if (allocSum + cleanKeep !== cleanTotal) {
+      throw new Error('Tổng tiền phân bổ và tiền giữ ở Quỹ Tổng không khớp.');
+    }
+
+    const now = Date.now();
+    const logDate = date || todayISO();
+    const cleanNote = String(note || '').trim();
 
     if (this.mode === 'local') {
       const db = loadLocalStore();
-      db.savingsLogs = db.savingsLogs.filter((l) => l.id !== logId);
+      if (cleanKeep > 0) {
+        db.savingsPool = Math.max(0, Math.round(Number(db.savingsPool) || 0)) + cleanKeep;
+        db.savingsLogs.push({
+          id: genId('slog'),
+          fundId: '__pool__',
+          amount: cleanKeep,
+          type: 'pool_deposit',
+          date: logDate,
+          note: cleanNote,
+          createdAt: now
+        });
+      }
+      for (const { fund, amount } of cleanAllocs) {
+        const idx = db.savingsFunds.findIndex((f) => f.id === fund.id);
+        if (idx >= 0) {
+          db.savingsFunds[idx].current = Number(db.savingsFunds[idx].current || 0) + amount;
+          db.savingsFunds[idx].updatedAt = now;
+        }
+        db.savingsLogs.push({
+          id: genId('slog'),
+          fundId: fund.id,
+          amount,
+          type: 'deposit',
+          date: logDate,
+          note: cleanNote,
+          createdAt: now
+        });
+      }
+      if (syncToMonthTx) {
+        const txName = cleanKeep > 0 && cleanAllocs.length === 0
+          ? 'Nạp Quỹ Tổng tiết kiệm'
+          : cleanAllocs.length === 1 && cleanKeep === 0
+            ? `Nạp quỹ: ${cleanAllocs[0].fund.name}`
+            : `Nạp quỹ tiết kiệm (${cleanAllocs.length + (cleanKeep > 0 ? 1 : 0)} mục)`;
+        db.transactions.push({
+          id: genId('tx'),
+          name: txName,
+          amount: cleanTotal,
+          catId: 'cat_other',
+          type: 'expense',
+          date: logDate,
+          month: logDate.slice(0, 7),
+          note: cleanNote || 'Đồng bộ từ Quỹ tiết kiệm',
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return;
+    }
+
+    const batch = writeBatch(this._db);
+    if (cleanKeep > 0) {
+      batch.set(this._userDoc('savingsMeta', 'pool'), {
+        balance: Number(this.savingsPool || 0) + cleanKeep,
+        updatedAt: now
+      }, { merge: true });
+      batch.set(this._userDoc('savingsLogs', genId('slog')), {
+        fundId: '__pool__',
+        amount: cleanKeep,
+        type: 'pool_deposit',
+        date: logDate,
+        note: cleanNote,
+        createdAt: now
+      });
+    }
+    for (const { fund, amount } of cleanAllocs) {
+      batch.update(this._userDoc('savingsFunds', fund.id), {
+        current: Number(fund.current || 0) + amount,
+        updatedAt: now
+      });
+      batch.set(this._userDoc('savingsLogs', genId('slog')), {
+        fundId: fund.id,
+        amount,
+        type: 'deposit',
+        date: logDate,
+        note: cleanNote,
+        createdAt: now
+      });
+    }
+    if (syncToMonthTx) {
+      const txName = cleanKeep > 0 && cleanAllocs.length === 0
+        ? 'Nạp Quỹ Tổng tiết kiệm'
+        : cleanAllocs.length === 1 && cleanKeep === 0
+          ? `Nạp quỹ: ${cleanAllocs[0].fund.name}`
+          : `Nạp quỹ tiết kiệm (${cleanAllocs.length + (cleanKeep > 0 ? 1 : 0)} mục)`;
+      batch.set(this._userDoc('transactions', genId('tx')), {
+        name: txName,
+        amount: cleanTotal,
+        catId: 'cat_other',
+        type: 'expense',
+        date: logDate,
+        month: logDate.slice(0, 7),
+        note: cleanNote || 'Đồng bộ từ Quỹ tiết kiệm',
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+    await batch.commit();
+  },
+
+  async allocateFromPool({ allocations = [], date, note }) {
+    if (!Array.isArray(allocations) || !allocations.length) {
+      throw new Error('Chọn ít nhất 1 quỹ để phân bổ.');
+    }
+    const cleanAllocs = [];
+    let totalAlloc = 0;
+    for (const item of allocations) {
+      const amt = Math.round(Number(item?.amount));
+      if (!Number.isFinite(amt) || amt <= 0) {
+        throw new Error('Số tiền phân bổ không hợp lệ.');
+      }
+      const fund = this.savingsFunds.find((f) => f.id === item?.fundId);
+      if (!fund) {
+        throw new Error('Không tìm thấy quỹ tiết kiệm được chọn.');
+      }
+      cleanAllocs.push({ fund, amount: amt });
+      totalAlloc += amt;
+    }
+
+    if (totalAlloc <= 0) {
+      throw new Error('Số tiền phân bổ không hợp lệ.');
+    }
+    if (totalAlloc > Number(this.savingsPool || 0)) {
+      throw new Error('Số tiền phân bổ vượt quá số dư Quỹ Tổng hiện có.');
+    }
+
+    const now = Date.now();
+    const logDate = date || todayISO();
+    const cleanNote = String(note || '').trim() || 'Phân bổ từ Quỹ Tổng';
+    const nextPool = Math.max(0, Number(this.savingsPool || 0) - totalAlloc);
+
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.savingsPool = Math.max(0, Math.round(Number(db.savingsPool) || 0) - totalAlloc);
+      for (const { fund, amount } of cleanAllocs) {
+        const idx = db.savingsFunds.findIndex((f) => f.id === fund.id);
+        if (idx >= 0) {
+          db.savingsFunds[idx].current = Number(db.savingsFunds[idx].current || 0) + amount;
+          db.savingsFunds[idx].updatedAt = now;
+        }
+        db.savingsLogs.push({
+          id: genId('slog'),
+          fundId: fund.id,
+          amount,
+          type: 'allocate',
+          date: logDate,
+          note: cleanNote,
+          createdAt: now
+        });
+      }
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return;
+    }
+
+    const batch = writeBatch(this._db);
+    batch.set(this._userDoc('savingsMeta', 'pool'), {
+      balance: nextPool,
+      updatedAt: now
+    }, { merge: true });
+    for (const { fund, amount } of cleanAllocs) {
+      batch.update(this._userDoc('savingsFunds', fund.id), {
+        current: Number(fund.current || 0) + amount,
+        updatedAt: now
+      });
+      batch.set(this._userDoc('savingsLogs', genId('slog')), {
+        fundId: fund.id,
+        amount,
+        type: 'allocate',
+        date: logDate,
+        note: cleanNote,
+        createdAt: now
+      });
+    }
+    await batch.commit();
+  },
+
+  async withdrawFromPool({ amount, date, note, syncToMonthTx }) {
+    const cleanAmt = Math.round(Number(amount));
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      throw new Error('Số tiền rút không hợp lệ.');
+    }
+    if (cleanAmt > Number(this.savingsPool || 0)) {
+      throw new Error('Số tiền rút vượt quá số dư Quỹ Tổng hiện có.');
+    }
+
+    const now = Date.now();
+    const logDate = date || todayISO();
+    const cleanNote = String(note || '').trim();
+    const nextPool = Math.max(0, Number(this.savingsPool || 0) - cleanAmt);
+
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.savingsPool = Math.max(0, Math.round(Number(db.savingsPool) || 0) - cleanAmt);
+      db.savingsLogs.push({
+        id: genId('slog'),
+        fundId: '__pool__',
+        amount: cleanAmt,
+        type: 'pool_withdraw',
+        date: logDate,
+        note: cleanNote,
+        createdAt: now
+      });
+      if (syncToMonthTx) {
+        db.transactions.push({
+          id: genId('tx'),
+          name: 'Rút từ Quỹ Tổng tiết kiệm',
+          amount: cleanAmt,
+          catId: 'cat_income',
+          type: 'income',
+          date: logDate,
+          month: logDate.slice(0, 7),
+          note: cleanNote || 'Đồng bộ từ Quỹ Tổng',
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return;
+    }
+
+    const batch = writeBatch(this._db);
+    batch.set(this._userDoc('savingsMeta', 'pool'), {
+      balance: nextPool,
+      updatedAt: now
+    }, { merge: true });
+    batch.set(this._userDoc('savingsLogs', genId('slog')), {
+      fundId: '__pool__',
+      amount: cleanAmt,
+      type: 'pool_withdraw',
+      date: logDate,
+      note: cleanNote,
+      createdAt: now
+    });
+    if (syncToMonthTx) {
+      batch.set(this._userDoc('transactions', genId('tx')), {
+        name: 'Rút từ Quỹ Tổng tiết kiệm',
+        amount: cleanAmt,
+        catId: 'cat_income',
+        type: 'income',
+        date: logDate,
+        month: logDate.slice(0, 7),
+        note: cleanNote || 'Đồng bộ từ Quỹ Tổng',
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+    await batch.commit();
+  },
+
+  async deleteSavingsLog(logId) {
+    const log = this.savingsLogs.find((l) => l.id === logId);
+    if (!log) return;
+    const amt = Math.round(Number(log.amount || 0));
+    const fund = log.fundId && log.fundId !== '__pool__'
+      ? this.savingsFunds.find((f) => f.id === log.fundId)
+      : null;
+
+    let nextCurrent = fund ? Number(fund.current || 0) : 0;
+    let fundChanged = false;
+    let nextPool = Number(this.savingsPool || 0);
+    let poolChanged = false;
+
+    if (log.type === 'pool_deposit') {
+      nextPool = Math.max(0, nextPool - amt);
+      poolChanged = true;
+    } else if (log.type === 'pool_withdraw') {
+      nextPool += amt;
+      poolChanged = true;
+    } else if (log.type === 'allocate') {
+      nextPool += amt;
+      poolChanged = true;
       if (fund) {
+        nextCurrent = Math.max(0, nextCurrent - amt);
+        fundChanged = true;
+      }
+    } else if (log.type === 'withdraw') {
+      if (fund) {
+        nextCurrent += amt;
+        fundChanged = true;
+      }
+    } else {
+      // 'deposit'
+      if (fund) {
+        nextCurrent = Math.max(0, nextCurrent - amt);
+        fundChanged = true;
+      }
+    }
+
+    const now = Date.now();
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.savingsLogs = db.savingsLogs.filter((l) => l.id !== logId);
+      if (poolChanged) {
+        db.savingsPool = nextPool;
+      }
+      if (fund && fundChanged) {
         const fIdx = db.savingsFunds.findIndex((f) => f.id === fund.id);
         if (fIdx >= 0) {
           db.savingsFunds[fIdx].current = nextCurrent;
-          db.savingsFunds[fIdx].updatedAt = Date.now();
+          db.savingsFunds[fIdx].updatedAt = now;
         }
       }
       saveLocalStore(db);
@@ -766,8 +1107,11 @@ export const Store = {
 
     const batch = writeBatch(this._db);
     batch.delete(this._userDoc('savingsLogs', logId));
-    if (fund) {
-      batch.update(this._userDoc('savingsFunds', fund.id), { current: nextCurrent, updatedAt: Date.now() });
+    if (poolChanged) {
+      batch.set(this._userDoc('savingsMeta', 'pool'), { balance: nextPool, updatedAt: now }, { merge: true });
+    }
+    if (fund && fundChanged) {
+      batch.update(this._userDoc('savingsFunds', fund.id), { current: nextCurrent, updatedAt: now });
     }
     await batch.commit();
   },
@@ -796,6 +1140,10 @@ export const Store = {
         result[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       }
     }
+    const metaSnap = await getDocs(this._userCol('savingsMeta'));
+    const poolDoc = metaSnap.docs.find((d) => d.id === 'pool');
+    result.savingsPool = poolDoc ? Math.max(0, Math.round(Number(poolDoc.data()?.balance) || 0)) : 0;
+
     return {
       app: 'QuanLyChiTieu',
       version: '5.0',
@@ -816,7 +1164,8 @@ export const Store = {
       categories: Array.isArray(data.categories) && data.categories.length ? data.categories : DEFAULT_CATEGORIES,
       quickTemplates: Array.isArray(data.quickTemplates) ? data.quickTemplates : DEFAULT_TEMPLATES,
       savingsFunds: Array.isArray(data.savingsFunds) ? data.savingsFunds : [],
-      savingsLogs: Array.isArray(data.savingsLogs) ? data.savingsLogs : []
+      savingsLogs: Array.isArray(data.savingsLogs) ? data.savingsLogs : [],
+      savingsPool: Math.max(0, Math.round(Number(data.savingsPool) || 0))
     };
 
     if (this.mode === 'local') {
@@ -843,6 +1192,10 @@ export const Store = {
     addArrayOps('savingsLogs', normalized.savingsLogs);
     Object.entries(normalized.months).forEach(([monthKey, mVal]) => {
       ops.push({ ref: this._userDoc('months', monthKey), data: mVal });
+    });
+    ops.push({
+      ref: this._userDoc('savingsMeta', 'pool'),
+      data: { balance: normalized.savingsPool, updatedAt: Date.now() }
     });
 
     for (let i = 0; i < ops.length; i += 400) {

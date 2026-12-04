@@ -6,7 +6,7 @@ import {
   clearRuntimeFirebaseConfig,
   isFirebaseConfigured
 } from './firebase-config.js';
-import { downloadFile, escapeHtml, todayISO } from './utils.js';
+import { downloadFile, escapeHtml, fmt, todayISO } from './utils.js';
 
 let pendingImportPayload = null;
 
@@ -65,6 +65,7 @@ export function initBackupUI({ showToast }) {
         `• Cài đặt tháng: ${Object.keys(d.months || {}).length}`,
         `• Danh mục: ${(d.categories || []).length}`,
         `• Quỹ tiết kiệm: ${(d.savingsFunds || []).length}`,
+        ...(Number(d.savingsPool || 0) > 0 ? [`• Quỹ Tổng chờ phân bổ: ${fmt(d.savingsPool || 0)}`] : []),
         `• Lịch sử quỹ: ${(d.savingsLogs || []).length}`
       ].join('\n');
 
