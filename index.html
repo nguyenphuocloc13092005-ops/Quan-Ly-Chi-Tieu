@@ -213,27 +213,52 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
         <div>
           <h2 style="font-size:17px;font-weight:700">Quỹ Tiết Kiệm Riêng</h2>
-          <p class="kpi-sub">Tách riêng các mục tiêu tích lũy (Quỹ dự phòng, Mua sắm lớn, Du lịch...) độc lập với chi tiêu hằng ngày.</p>
+          <p class="kpi-sub">Nạp vào Quỹ Tổng để tự phân bổ sau, hoặc chia đều / tùy chỉnh thẳng vào các quỹ mục tiêu.</p>
         </div>
-        <button type="button" class="btn btn-primary" id="openCreateFundBtn">+ Tạo quỹ mới</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-success" id="openBulkDepositBtn">+ Nạp / Chia tiền</button>
+          <button type="button" class="btn btn-primary" id="openCreateFundBtn">+ Tạo quỹ mới</button>
+        </div>
       </div>
 
       <div class="savings-summary-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Tổng Đã Tích Lũy</div>
+          <div class="kpi-label">Tổng Quỹ Tiết Kiệm</div>
           <div class="kpi-value savings" id="savTotalCurrent">0 ₫</div>
+          <div class="kpi-sub" id="savTotalSub">Gồm Quỹ Tổng + các quỹ con</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Quỹ Tổng (Chờ Phân Bổ)</div>
+          <div class="kpi-value" id="savPoolBalance">0 ₫</div>
+          <div class="kpi-sub">Tiền chưa chia vào quỹ con</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Tổng Mục Tiêu</div>
           <div class="kpi-value" id="savTotalTarget">0 ₫</div>
+          <div class="kpi-sub" id="savFundCount">0 quỹ</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Tiến Độ Chung</div>
           <div class="kpi-value income" id="savOverallPct">0%</div>
+          <div class="kpi-sub" id="savProgressSub">Trên tổng mục tiêu</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Số Quỹ Đang Theo Dõi</div>
-          <div class="kpi-value" id="savFundCount">0 quỹ</div>
+      </div>
+
+      <div class="pool-banner" id="savingsPoolBanner">
+        <div class="pool-banner-left">
+          <div class="pool-banner-icon" id="poolBannerIcon"></div>
+          <div>
+            <div class="pool-banner-title">Quỹ Tổng <span class="pool-badge">Tiền chờ phân bổ</span></div>
+            <div class="pool-banner-sub">Nạp một cục (vd: 1tr) vào đây rồi tự chia về các quỹ bất cứ lúc nào, hoặc rút ra khi cần.</div>
+          </div>
+        </div>
+        <div class="pool-banner-right">
+          <div class="pool-banner-amount" id="poolBannerBalance">0 ₫</div>
+          <div class="pool-banner-actions">
+            <button type="button" class="btn btn-sm btn-success" id="poolBannerDepositBtn">+ Nạp / Chia tiền</button>
+            <button type="button" class="btn btn-sm btn-primary" id="poolBannerAllocateBtn">Phân bổ vào quỹ</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="poolBannerWithdrawBtn">Rút</button>
+          </div>
         </div>
       </div>
 
@@ -514,7 +539,11 @@
             <label class="form-label" for="slogNote">Ghi chú</label>
             <input class="form-input" id="slogNote" placeholder="vd: Trích lương tháng...">
           </div>
-          <label class="form-group full" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
+          <label class="form-group full hidden" id="slogFromPoolWrap" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="slogFromPool">
+            <span id="slogFromPoolLabel" style="font-size:12.5px;color:var(--cyan);font-weight:500">Trích từ Quỹ Tổng chờ phân bổ</span>
+          </label>
+          <label class="form-group full" id="slogSyncTxWrap" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
             <input type="checkbox" id="slogSyncTx">
             <span style="font-size:12.5px;color:var(--text-2)">Đồng thời ghi vào Sổ giao dịch tháng (Chi khi nạp / Thu khi rút)</span>
           </label>
@@ -522,6 +551,58 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="savingsLogModal">Hủy</button>
           <button type="submit" class="btn btn-primary" id="slogSubmitBtn">Xác nhận</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: BULK DEPOSIT / DISTRIBUTE / POOL WITHDRAW -->
+  <div class="modal-overlay" id="savingsDistModal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <span class="modal-title" id="distModalTitle">Nạp & Phân Bổ Quỹ Tiết Kiệm</span>
+        <button type="button" class="icon-btn" data-close-modal="savingsDistModal">✕</button>
+      </div>
+      <form id="savingsDistForm">
+        <div class="modal-body">
+          <div class="dist-info-bar form-group full hidden" id="distPoolInfoBar">
+            <span>Số dư Quỹ Tổng hiện có: <strong class="mono" id="distPoolAvailText">0 ₫</strong></span>
+            <button type="button" class="btn btn-sm btn-secondary" id="distUseFullPoolBtn">Dùng hết Quỹ Tổng</button>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="distAmount" id="distAmountLabel">Số tiền (₫)</label>
+            <input class="form-input mono" id="distAmount" placeholder="vd: 1tr hoặc 500k" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="distDate">Ngày</label>
+            <input class="form-input mono" id="distDate" type="date" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="distNote">Ghi chú (tùy chọn)</label>
+            <input class="form-input" id="distNote" placeholder="vd: Trích lương tháng, tiền thưởng...">
+          </div>
+
+          <div class="form-group full" id="distStrategyWrap">
+            <label class="form-label">Cách xử lý số tiền</label>
+            <div class="dist-strategy-grid">
+              <button type="button" class="dist-strategy-btn" data-dist-strategy="pool">Giữ ở Quỹ Tổng</button>
+              <button type="button" class="dist-strategy-btn" data-dist-strategy="equal_all">Chia đều tất cả quỹ</button>
+              <button type="button" class="dist-strategy-btn" data-dist-strategy="equal_selected">Chia đều các quỹ chọn</button>
+              <button type="button" class="dist-strategy-btn" data-dist-strategy="custom">Tự nhập từng quỹ</button>
+            </div>
+          </div>
+
+          <div class="form-group full" id="distFundsPanel"></div>
+
+          <label class="form-group full" id="distSyncTxWrap" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="distSyncTx">
+            <span id="distSyncTxLabel" style="font-size:12.5px;color:var(--text-2)">Đồng thời ghi vào Sổ giao dịch tháng</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="savingsDistModal">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="distSubmitBtn">Xác nhận</button>
         </div>
       </form>
     </div>
