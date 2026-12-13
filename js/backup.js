@@ -66,7 +66,8 @@ export function initBackupUI({ showToast }) {
         `• Danh mục: ${(d.categories || []).length}`,
         `• Quỹ tiết kiệm: ${(d.savingsFunds || []).length}`,
         ...(Number(d.savingsPool || 0) > 0 ? [`• Quỹ Tổng chờ phân bổ: ${fmt(d.savingsPool || 0)}`] : []),
-        `• Lịch sử quỹ: ${(d.savingsLogs || []).length}`
+        `• Lịch sử quỹ: ${(d.savingsLogs || []).length}`,
+        ...(Array.isArray(d.cashLogs) && d.cashLogs.length ? [`• Lịch sử rút tiền mặt: ${d.cashLogs.length}`] : [])
       ].join('\n');
 
       document.getElementById('importPreviewText').textContent = summary;
@@ -144,7 +145,7 @@ function parseFlexibleFirebaseConfig(raw) {
 
 function buildCsvFromTxs(txs) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const header = ['Ngày', 'Tháng', 'Loại', 'Tên giao dịch', 'Danh mục', 'Số tiền (VND)', 'Ghi chú'];
+  const header = ['Ngày', 'Tháng', 'Loại', 'Nguồn tiền', 'Tên giao dịch', 'Danh mục', 'Số tiền (VND)', 'Ghi chú'];
   const rows = txs
     .slice()
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -154,6 +155,7 @@ function buildCsvFromTxs(txs) {
         esc(t.date),
         esc(t.month),
         esc(t.type === 'income' ? 'Thu' : 'Chi'),
+        esc(t.method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'),
         esc(t.name),
         esc(cat.name),
         Number(t.amount || 0),

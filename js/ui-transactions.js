@@ -7,14 +7,19 @@ import {
   fmtShort,
   formatVN,
   todayISO,
-  calcDailyBurnRate
+  calcDailyBurnRate,
+  shiftMonth,
+  formatMonthLabel
 } from './utils.js';
 
 let currentType = 'expense';
+let currentMethod = 'bank';
 let listTypeFilter = 'all';
 let listCategoryFilter = 'all';
+let listMethodFilter = 'all';
 let searchQuery = '';
 let editingTxId = null;
+let activeCashMode = 'withdraw';
 
 export function initTransactionsUI({ showToast, switchTab, onMonthChange }) {
   const txDate = document.getElementById('txDate');
@@ -22,6 +27,11 @@ export function initTransactionsUI({ showToast, switchTab, onMonthChange }) {
 
   document.getElementById('typeExpenseBtn')?.addEventListener('click', () => setTxFormType('expense'));
   document.getElementById('typeIncomeBtn')?.addEventListener('click', () => setTxFormType('income'));
+  document.getElementById('txMethodToggle')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tx-method]');
+    if (!btn) return;
+    setTxFormMethod(btn.dataset.txMethod);
+  });
 
   const amountInput = document.getElementById('txAmount');
   amountInput?.addEventListener('input', () => {
@@ -55,6 +65,7 @@ export function initTransactionsUI({ showToast, switchTab, onMonthChange }) {
           amount: tpl.amount,
           catId: tpl.catId,
           type: tpl.type,
+          method: currentMethod,
           date: todayISO(),
           note: 'Nhập nhanh'
         });
@@ -101,6 +112,11 @@ export function initTransactionsUI({ showToast, switchTab, onMonthChange }) {
     renderTxList();
   });
 
+  document.getElementById('txMethodFilter')?.addEventListener('change', (e) => {
+    listMethodFilter = e.target.value;
+    renderTxList();
+  });
+
   // List actions (Edit / Delete)
   document.getElementById('txList')?.addEventListener('click', async (e) => {
     const editBtn = e.target.closest('[data-edit-tx]');
@@ -143,7 +159,113 @@ export function initTransactionsUI({ showToast, switchTab, onMonthChange }) {
     switchTab('savings');
   });
 
+  // Cash Wallet actions & modals
+  document.getElementById('openCashWithdrawBtn')?.addEventListener('click', () => openCashTransferModal('withdraw'));
+  document.getElementById('openCashDepositBackBtn')?.addEventListener('click', () => openCashTransferModal('deposit_back'));
+  document.getElementById('openCashManageBtn')?.addEventListener('click', () => openCashHistoryModal());
+
+  document.getElementById('cashTransferModal')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cash-quick]');
+    if (!chip) return;
+    const amtEl = document.getElementById('cashTransferAmount');
+    if (amtEl) {
+      amtEl.value = chip.dataset.cashQuick;
+      updateCashTransferPreview();
+    }
+  });
+
+  document.getElementById('cashTransferAmount')?.addEventListener('input', () => {
+    updateCashTransferPreview();
+  });
+
+  document.getElementById('cashTransferForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const amount = parseSmartAmount(document.getElementById('cashTransferAmount').value);
+    const date = document.getElementById('cashTransferDate').value || todayISO();
+    const note = document.getElementById('cashTransferNote').value.trim();
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return showToast('Số tiền không hợp lệ (vd: 500k, 1tr)!', 'error');
+    }
+
+    try {
+      await Store.addCashLog({ type: activeCashMode, amount, date, note });
+      document.getElementById('cashTransferModal').classList.remove('show');
+      const targetMonth = date.slice(0, 7);
+      if (targetMonth !== Store.currentMonth) {
+        onMonthChange(targetMonth);
+      }
+      showToast(
+        activeCashMode === 'withdraw'
+          ? `Đã rút ${fmtShort(amount)} tiền mặt từ tài khoản lương`
+          : `Đã nạp lại ${fmtShort(amount)} từ ví tiền mặt vào tài khoản`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message || 'Không thể lưu giao dịch tiền mặt!', 'error');
+    }
+  });
+
+  document.getElementById('cashCarryInForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById('cashCarryInInput').value.trim();
+    let val = 0;
+    if (raw && raw !== '0') {
+      const parsed = parseSmartAmount(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return showToast('Số tiền đầu tháng không hợp lệ!', 'error');
+      }
+      val = parsed;
+    }
+    try {
+      await Store.setMonthCashCarryIn(Store.currentMonth, val);
+      document.getElementById('cashCarryInInput').value = '';
+      showToast(`Đã cập nhật tiền mặt đầu tháng: ${fmt(val)}`, 'success');
+      renderCashHistoryModalContent();
+    } catch (err) {
+      showToast(err.message || 'Lỗi lưu số dư đầu tháng!', 'error');
+    }
+  });
+
+  document.getElementById('carryForwardCashBtn')?.addEventListener('click', async () => {
+    const summary = Store.getCashSummary();
+    if (summary.cashBalance <= 0) {
+      return showToast('Tháng này không còn tiền mặt dư để kết chuyển!', 'warn');
+    }
+    const nextYm = shiftMonth(Store.currentMonth, 1);
+    const nextLabel = formatMonthLabel(nextYm);
+    if (!confirm(`Kết chuyển ${fmt(summary.cashBalance)} tiền mặt còn dư sang ${nextLabel}?`)) return;
+    try {
+      await Store.setMonthCashCarryIn(nextYm, summary.cashBalance);
+      showToast(`Đã kết chuyển ${fmt(summary.cashBalance)} tiền mặt sang ${nextLabel}`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Lỗi kết chuyển tiền mặt!', 'error');
+    }
+  });
+
+  document.getElementById('cashLogsList')?.addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-del-cash]');
+    if (!delBtn) return;
+    const id = delBtn.dataset.delCash;
+    try {
+      const removed = await Store.deleteCashLog(id);
+      if (removed) {
+        renderCashHistoryModalContent();
+        showToast('Đã xóa dòng rút/nạp tiền mặt', 'warn', {
+          label: 'Hoàn tác',
+          onUndo: async () => {
+            await Store.restoreCashLog(removed);
+            showToast('Đã khôi phục dòng tiền mặt', 'success');
+          }
+        });
+      }
+    } catch (err) {
+      showToast(err.message || 'Lỗi khi xóa dòng tiền mặt!', 'error');
+    }
+  });
+
   setTxFormType('expense');
+  setTxFormMethod('bank');
 }
 
 function setTxFormType(type) {
@@ -151,6 +273,13 @@ function setTxFormType(type) {
   document.getElementById('typeExpenseBtn')?.classList.toggle('active-expense', currentType === 'expense');
   document.getElementById('typeIncomeBtn')?.classList.toggle('active-income', currentType === 'income');
   populateCategorySelect('txCategory', currentType);
+}
+
+function setTxFormMethod(method) {
+  currentMethod = method === 'cash' ? 'cash' : 'bank';
+  document.querySelectorAll('#txMethodToggle [data-tx-method]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.txMethod === currentMethod);
+  });
 }
 
 function populateCategorySelect(selectId, typeFilter = 'both') {
@@ -199,6 +328,7 @@ async function submitNewTransaction(showToast, onMonthChange) {
       amount,
       catId: catEl.value,
       type: currentType,
+      method: currentMethod,
       date,
       note: noteEl ? noteEl.value.trim() : ''
     });
@@ -231,6 +361,7 @@ function openEditTxModal(txId) {
   document.getElementById('editTxAmount').value = String(tx.amount || '');
   document.getElementById('editTxCategory').value = tx.catId || 'cat_other';
   document.getElementById('editTxDate').value = tx.date || todayISO();
+  document.getElementById('editTxMethod').value = tx.method === 'cash' ? 'cash' : 'bank';
   document.getElementById('editTxNote').value = tx.note || '';
 
   document.getElementById('editTxModal').classList.add('show');
@@ -243,13 +374,14 @@ async function submitEditTx(showToast, onMonthChange) {
   const type = document.getElementById('editTxType').value;
   const catId = document.getElementById('editTxCategory').value;
   const date = document.getElementById('editTxDate').value || todayISO();
+  const method = document.getElementById('editTxMethod').value === 'cash' ? 'cash' : 'bank';
   const note = document.getElementById('editTxNote').value.trim();
 
   if (!name) return showToast('Tên giao dịch không được trống!', 'error');
   if (!Number.isFinite(amount) || amount <= 0) return showToast('Số tiền không hợp lệ!', 'error');
 
   try {
-    await Store.updateTransaction(editingTxId, { name, amount, type, catId, date, note });
+    await Store.updateTransaction(editingTxId, { name, amount, type, catId, date, method, note });
     document.getElementById('editTxModal').classList.remove('show');
     editingTxId = null;
     if (date.slice(0, 7) !== Store.currentMonth) {
@@ -266,6 +398,7 @@ export function renderDashboard() {
   renderCategoryFilterDropdown();
   renderQuickTemplates();
   renderKpis();
+  renderCashWalletBar();
   renderTxList();
   renderAnalytics();
 }
@@ -309,15 +442,15 @@ function renderQuickTemplates() {
 }
 
 function renderKpis() {
-  const txs = Store.transactions;
   const settings = Store.getMonthSettings(Store.currentMonth);
-  const fixedIncome = settings.income;
+  const summary = Store.getCashSummary();
+  const fixedIncome = summary.fixedIncome;
   const budget = settings.budget;
 
-  const extraIncome = txs.filter((t) => t.type === 'income').reduce((s, t) => s + Number(t.amount || 0), 0);
-  const totalIncome = fixedIncome + extraIncome;
-  const totalExpense = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + Number(t.amount || 0), 0);
-  const balance = totalIncome - totalExpense;
+  const extraIncome = summary.bankExtraIncome + summary.cashIncome;
+  const totalIncome = summary.totalIncome;
+  const totalExpense = summary.totalExpense;
+  const balance = summary.totalBalance;
 
   document.getElementById('kpiIncomeVal').textContent = fmt(totalIncome);
   document.getElementById('kpiIncomeSub').textContent = extraIncome > 0
@@ -339,7 +472,14 @@ function renderKpis() {
   const balEl = document.getElementById('kpiBalanceVal');
   balEl.textContent = (balance < 0 ? '-' : '') + fmt(Math.abs(balance));
   balEl.className = `kpi-value ${balance >= 0 ? 'balance' : 'expense'}`;
-  document.getElementById('kpiBalanceSub').textContent = balance >= 0 ? 'Số dư khả dụng tháng' : 'Đang vượt thu nhập';
+  const hasCashActivity = summary.cashWithdrawn > 0
+    || summary.cashDepositedBack > 0
+    || summary.cashCarryIn > 0
+    || summary.cashExpense > 0
+    || summary.cashIncome > 0;
+  document.getElementById('kpiBalanceSub').textContent = hasCashActivity
+    ? `TK ${fmtShort(summary.bankBalance)} • TM ${fmtShort(summary.cashBalance)}`
+    : (balance >= 0 ? 'Số dư khả dụng tháng' : 'Đang vượt thu nhập');
 
   // Daily Burn Rate KPI
   const burn = calcDailyBurnRate(Store.currentMonth, budget, totalExpense);
@@ -387,6 +527,148 @@ function renderKpis() {
   document.getElementById('kpiSavingsSub').textContent = savSub;
 }
 
+function renderCashWalletBar() {
+  const summary = Store.getCashSummary();
+  const bankIcon = document.getElementById('walletBankIcon');
+  const cashIcon = document.getElementById('walletCashIcon');
+  if (bankIcon) bankIcon.innerHTML = renderIcon('wallet', 18);
+  if (cashIcon) cashIcon.innerHTML = renderIcon('money', 18);
+
+  const bankEl = document.getElementById('walletBankBalance');
+  if (bankEl) {
+    bankEl.textContent = (summary.bankBalance < 0 ? '-' : '') + fmt(Math.abs(summary.bankBalance));
+    bankEl.className = `cash-wallet-val ${summary.bankBalance < 0 ? 'neg' : ''}`;
+  }
+  const bankSubEl = document.getElementById('walletBankSub');
+  if (bankSubEl) {
+    const parts = [`Chi CK ${fmtShort(summary.bankExpense)}`];
+    if (summary.netCashTransfer > 0) parts.push(`Rút TM ${fmtShort(summary.netCashTransfer)}`);
+    else if (summary.netCashTransfer < 0) parts.push(`Nạp từ TM ${fmtShort(Math.abs(summary.netCashTransfer))}`);
+    bankSubEl.textContent = parts.join(' • ');
+  }
+
+  const cashEl = document.getElementById('walletCashBalance');
+  if (cashEl) {
+    cashEl.textContent = (summary.cashBalance < 0 ? '-' : '') + fmt(Math.abs(summary.cashBalance));
+    cashEl.className = `cash-wallet-val ${summary.cashBalance < 0 ? 'neg' : ''}`;
+  }
+  const cashSubEl = document.getElementById('walletCashSub');
+  if (cashSubEl) {
+    const parts = [];
+    if (summary.cashCarryIn > 0) parts.push(`Đầu kỳ ${fmtShort(summary.cashCarryIn)}`);
+    if (summary.cashWithdrawn > 0) parts.push(`Rút ${fmtShort(summary.cashWithdrawn)}`);
+    if (summary.cashIncome > 0) parts.push(`Thu TM ${fmtShort(summary.cashIncome)}`);
+    if (summary.cashExpense > 0) parts.push(`Chi TM ${fmtShort(summary.cashExpense)}`);
+    if (summary.cashDepositedBack > 0) parts.push(`Nạp lại ${fmtShort(summary.cashDepositedBack)}`);
+    cashSubEl.textContent = parts.length ? parts.join(' • ') : 'Chưa rút tiền mặt tháng này';
+  }
+
+  if (document.getElementById('cashHistoryModal')?.classList.contains('show')) {
+    renderCashHistoryModalContent();
+  }
+}
+
+function openCashTransferModal(mode) {
+  activeCashMode = mode === 'deposit_back' ? 'deposit_back' : 'withdraw';
+  const summary = Store.getCashSummary();
+
+  document.getElementById('cashTransferTitle').textContent = activeCashMode === 'withdraw'
+    ? 'Rút Tiền Mặt Từ Lương / Tài Khoản'
+    : 'Nạp Tiền Mặt Lại Tài Khoản';
+  document.getElementById('cashTransferInfo').innerHTML = `
+    <span>TK hiện có: <strong class="mono">${fmt(summary.bankBalance)}</strong></span>
+    <span>Tiền mặt hiện có: <strong class="mono">${fmt(summary.cashBalance)}</strong></span>
+  `;
+  document.getElementById('cashTransferAmount').value = '';
+  document.getElementById('cashTransferDate').value = todayISO();
+  document.getElementById('cashTransferNote').value = '';
+  document.getElementById('cashTransferNote').placeholder = activeCashMode === 'withdraw'
+    ? 'vd: Rút ATM chi tiêu tuần...'
+    : 'vd: Nộp lại tiền mặt dư vào TK...';
+  const submitBtn = document.getElementById('cashTransferSubmitBtn');
+  if (submitBtn) {
+    submitBtn.textContent = activeCashMode === 'withdraw' ? 'Xác nhận Rút Tiền Mặt' : 'Xác nhận Nạp Lại TK';
+  }
+  updateCashTransferPreview();
+  document.getElementById('cashTransferModal').classList.add('show');
+}
+
+function updateCashTransferPreview() {
+  const previewEl = document.getElementById('cashTransferPreview');
+  if (!previewEl) return;
+  const summary = Store.getCashSummary();
+  const amt = parseSmartAmount(document.getElementById('cashTransferAmount')?.value || '');
+  if (!Number.isFinite(amt) || amt <= 0) {
+    previewEl.className = 'cash-preview-bar';
+    previewEl.innerHTML = activeCashMode === 'withdraw'
+      ? '<span>Rút tiền mặt chỉ chuyển từ Tài khoản sang Ví Tiền Mặt, <strong>chưa tính là đã chi</strong>.</span>'
+      : '<span>Chuyển bớt tiền mặt dư trở lại vào Tài khoản.</span>';
+    return;
+  }
+
+  const nextBank = activeCashMode === 'withdraw' ? summary.bankBalance - amt : summary.bankBalance + amt;
+  const nextCash = activeCashMode === 'withdraw' ? summary.cashBalance + amt : summary.cashBalance - amt;
+  const isWarn = activeCashMode === 'withdraw' ? nextBank < 0 : nextCash < 0;
+  previewEl.className = `cash-preview-bar ${isWarn ? 'warn' : ''}`;
+  previewEl.innerHTML = `
+    <div>Sau khi thực hiện (${fmtShort(amt)}):</div>
+    <div>Tài khoản: <strong class="mono">${fmt(nextBank)}</strong> • Tiền mặt: <strong class="mono">${fmt(nextCash)}</strong></div>
+  `;
+}
+
+function openCashHistoryModal() {
+  document.getElementById('cashCarryInInput').value = '';
+  renderCashHistoryModalContent();
+  document.getElementById('cashHistoryModal').classList.add('show');
+}
+
+function renderCashHistoryModalContent() {
+  const summary = Store.getCashSummary();
+  const titleEl = document.getElementById('cashHistoryTitle');
+  if (titleEl) titleEl.textContent = `Tiền Mặt ${formatMonthLabel(Store.currentMonth)}`;
+
+  const carryEl = document.getElementById('cashCarryInDisplay');
+  if (carryEl) carryEl.textContent = `Hiện đang mang sang: ${fmt(summary.cashCarryIn)}`;
+
+  const forwardInfoEl = document.getElementById('carryForwardInfo');
+  if (forwardInfoEl) {
+    forwardInfoEl.innerHTML = `Tiền mặt còn dư tháng này: <strong class="mono">${fmt(summary.cashBalance)}</strong>`;
+  }
+  const forwardBtn = document.getElementById('carryForwardCashBtn');
+  if (forwardBtn) forwardBtn.disabled = summary.cashBalance <= 0;
+
+  const listEl = document.getElementById('cashLogsList');
+  if (!listEl) return;
+  if (!Store.cashLogs.length) {
+    listEl.innerHTML = `<div class="empty-state"><p>Chưa có lần rút hoặc nạp lại tiền mặt nào trong tháng này.</p></div>`;
+    return;
+  }
+
+  listEl.innerHTML = Store.cashLogs.map((l) => {
+    const isBack = l.type === 'deposit_back';
+    return `
+      <div class="tx-item">
+        <div class="tx-icon" style="background:${isBack ? 'var(--accent-bg)' : 'var(--amber-bg)'};color:${isBack ? 'var(--accent)' : 'var(--amber)'}">
+          ${renderIcon(isBack ? 'upload' : 'money', 16)}
+        </div>
+        <div class="tx-info">
+          <div class="tx-name">${isBack ? 'Nạp lại vào Tài khoản' : 'Rút tiền mặt từ Lương / TK'}</div>
+          <div class="tx-meta">
+            <span>${escapeHtml(formatVN(l.date))}</span>
+            ${l.note ? `<span>• ${escapeHtml(l.note)}</span>` : ''}
+          </div>
+        </div>
+        <div class="tx-right">
+          <div class="tx-amount ${isBack ? 'income' : ''}" style="${isBack ? '' : 'color:var(--amber)'}">${isBack ? '→ TK ' : '+TM '}${fmt(l.amount)}</div>
+        </div>
+        <div class="tx-actions">
+          <button type="button" class="tx-action-btn del" data-del-cash="${escapeHtml(l.id)}" title="Xóa dòng này">${renderIcon('trash', 14)}</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 function renderTxList() {
   const listEl = document.getElementById('txList');
   if (!listEl) return;
@@ -397,6 +679,9 @@ function renderTxList() {
   }
   if (listCategoryFilter !== 'all') {
     items = items.filter((t) => t.catId === listCategoryFilter);
+  }
+  if (listMethodFilter !== 'all') {
+    items = items.filter((t) => (t.method === 'cash' ? 'cash' : 'bank') === listMethodFilter);
   }
   if (searchQuery) {
     items = items.filter((t) => {
@@ -423,6 +708,7 @@ function renderTxList() {
   listEl.innerHTML = items.map((t) => {
     const cat = Store.getCategoryById(t.catId);
     const isInc = t.type === 'income';
+    const isCash = t.method === 'cash';
     return `
       <div class="tx-item">
         <div class="tx-icon" style="background:${escapeHtml(cat.color)}18;color:${escapeHtml(cat.color)}">
@@ -432,6 +718,7 @@ function renderTxList() {
           <div class="tx-name">${escapeHtml(t.name)}</div>
           <div class="tx-meta">
             <span>${escapeHtml(cat.name)}</span>
+            <span class="method-pill ${isCash ? 'cash' : 'bank'}">${isCash ? 'Tiền mặt' : 'CK'}</span>
             ${t.note ? `<span>• ${escapeHtml(t.note)}</span>` : ''}
           </div>
         </div>

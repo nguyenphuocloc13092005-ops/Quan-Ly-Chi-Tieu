@@ -72,7 +72,8 @@ function emptyLocalStore() {
     quickTemplates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     savingsFunds: [],
     savingsLogs: [],
-    savingsPool: 0
+    savingsPool: 0,
+    cashLogs: []
   };
 }
 
@@ -92,7 +93,8 @@ function loadLocalStore() {
       quickTemplates: Array.isArray(parsed.quickTemplates) ? parsed.quickTemplates : DEFAULT_TEMPLATES.map((t) => ({ ...t })),
       savingsFunds: Array.isArray(parsed.savingsFunds) ? parsed.savingsFunds : [],
       savingsLogs: Array.isArray(parsed.savingsLogs) ? parsed.savingsLogs : [],
-      savingsPool: Math.max(0, Math.round(Number(parsed.savingsPool) || 0))
+      savingsPool: Math.max(0, Math.round(Number(parsed.savingsPool) || 0)),
+      cashLogs: Array.isArray(parsed.cashLogs) ? parsed.cashLogs : []
     };
   } catch {
     return emptyLocalStore();
@@ -118,12 +120,14 @@ export const Store = {
   savingsFunds: [],
   savingsLogs: [],
   savingsPool: 0,
+  cashLogs: [],
 
   _app: null,
   _auth: null,
   _db: null,
   _unsubAuth: null,
   _unsubMonthTx: null,
+  _unsubMonthCash: null,
   _unsubsGlobal: [],
   _seedingDoneForUid: null,
   _onStateChange: null,
@@ -195,6 +199,7 @@ export const Store = {
     this.savingsFunds = [];
     this.savingsLogs = [];
     this.savingsPool = 0;
+    this.cashLogs = [];
   },
 
   activateLocalMode() {
@@ -220,6 +225,9 @@ export const Store = {
     this.savingsFunds = [...db.savingsFunds].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     this.savingsLogs = [...db.savingsLogs].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
     this.savingsPool = Math.max(0, Math.round(Number(db.savingsPool) || 0));
+    this.cashLogs = db.cashLogs
+      .filter((l) => l.month === this.currentMonth)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
   },
 
   async signInWithGoogle() {
@@ -322,6 +330,7 @@ export const Store = {
 
     this._unsubsGlobal = [unsubCats, unsubTpls, unsubMonths, unsubFunds, unsubLogs, unsubPool];
     this._attachMonthTxListener();
+    this._attachMonthCashListener();
   },
 
   _attachMonthTxListener() {
@@ -341,10 +350,31 @@ export const Store = {
     }, (err) => console.error('tx snapshot err:', err));
   },
 
+  _attachMonthCashListener() {
+    if (this._unsubMonthCash) {
+      this._unsubMonthCash();
+      this._unsubMonthCash = null;
+    }
+    if (this.mode !== 'cloud' || !this.user) return;
+
+    const q = query(this._userCol('cashLogs'), where('month', '==', this.currentMonth));
+    this._unsubMonthCash = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+      this.cashLogs = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+      this._updateSyncFromSnap(snap);
+      this._notifyState();
+    }, (err) => console.error('cashLogs snapshot err:', err));
+  },
+
   _detachCloudListeners() {
     if (this._unsubMonthTx) {
       this._unsubMonthTx();
       this._unsubMonthTx = null;
+    }
+    if (this._unsubMonthCash) {
+      this._unsubMonthCash();
+      this._unsubMonthCash = null;
     }
     this._unsubsGlobal.forEach((u) => { try { u(); } catch {} });
     this._unsubsGlobal = [];
@@ -408,6 +438,7 @@ export const Store = {
       this._notifyState();
     } else if (this.user) {
       this._attachMonthTxListener();
+      this._attachMonthCashListener();
     }
   },
 
@@ -417,7 +448,65 @@ export const Store = {
     return {
       income: cur.income !== undefined ? Number(cur.income) : Number(def.income ?? DEFAULT_MONTH_CFG.income),
       budget: cur.budget !== undefined ? Number(cur.budget) : Number(def.budget ?? DEFAULT_MONTH_CFG.budget),
-      limits: { ...(cur.limits || {}) }
+      limits: { ...(cur.limits || {}) },
+      cashCarryIn: Math.max(0, Math.round(Number(cur.cashCarryIn) || 0))
+    };
+  },
+
+  getCashSummary() {
+    const settings = this.getMonthSettings(this.currentMonth);
+    const fixedIncome = settings.income;
+    const cashCarryIn = settings.cashCarryIn;
+
+    let bankExtraIncome = 0;
+    let cashIncome = 0;
+    let bankExpense = 0;
+    let cashExpense = 0;
+
+    for (const t of this.transactions) {
+      const amt = Number(t.amount || 0);
+      const isCash = t.method === 'cash';
+      if (t.type === 'income') {
+        if (isCash) cashIncome += amt;
+        else bankExtraIncome += amt;
+      } else {
+        if (isCash) cashExpense += amt;
+        else bankExpense += amt;
+      }
+    }
+
+    let cashWithdrawn = 0;
+    let cashDepositedBack = 0;
+    for (const l of this.cashLogs) {
+      const amt = Number(l.amount || 0);
+      if (l.type === 'deposit_back') cashDepositedBack += amt;
+      else cashWithdrawn += amt;
+    }
+
+    const bankIncome = fixedIncome + bankExtraIncome;
+    const netCashTransfer = cashWithdrawn - cashDepositedBack;
+    const bankBalance = bankIncome - bankExpense - netCashTransfer;
+    const cashBalance = cashCarryIn + netCashTransfer + cashIncome - cashExpense;
+    const totalIncome = fixedIncome + bankExtraIncome + cashIncome;
+    const totalExpense = bankExpense + cashExpense;
+    const totalBalance = bankBalance + cashBalance;
+
+    return {
+      fixedIncome,
+      cashCarryIn,
+      bankExtraIncome,
+      cashIncome,
+      bankIncome,
+      bankExpense,
+      cashExpense,
+      cashWithdrawn,
+      cashDepositedBack,
+      netCashTransfer,
+      bankBalance,
+      cashBalance,
+      totalIncome,
+      totalExpense,
+      totalBalance
     };
   },
 
@@ -437,6 +526,7 @@ export const Store = {
       amount: Math.round(Number(txInput.amount)),
       catId: txInput.catId || 'cat_other',
       type: txInput.type === 'income' ? 'income' : 'expense',
+      method: txInput.method === 'cash' ? 'cash' : 'bank',
       date,
       month,
       note: String(txInput.note || '').trim(),
@@ -465,6 +555,7 @@ export const Store = {
       amount: Math.round(Number(patch.amount)),
       catId: patch.catId || 'cat_other',
       type: patch.type === 'income' ? 'income' : 'expense',
+      method: patch.method === 'cash' ? 'cash' : 'bank',
       date,
       month: date.slice(0, 7),
       note: String(patch.note || '').trim(),
@@ -515,12 +606,93 @@ export const Store = {
     await setDoc(this._userDoc('transactions', id || genId('tx')), rest);
   },
 
+  // --- Cash Wallet (Bank <-> Cash transfers) ---
+  async addCashLog({ type, amount, date, note }) {
+    const cleanAmt = Math.round(Number(amount));
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      throw new Error('Số tiền không hợp lệ.');
+    }
+    const cleanType = type === 'deposit_back' ? 'deposit_back' : 'withdraw';
+    const logDate = date || todayISO();
+    const payload = {
+      type: cleanType,
+      amount: cleanAmt,
+      date: logDate,
+      month: logDate.slice(0, 7),
+      note: String(note || '').trim(),
+      createdAt: Date.now()
+    };
+
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      const id = genId('cash');
+      db.cashLogs.push({ id, ...payload });
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return id;
+    }
+
+    const ref = await addDoc(this._userCol('cashLogs'), payload);
+    return ref.id;
+  },
+
+  async deleteCashLog(id) {
+    const existing = this.cashLogs.find((l) => l.id === id);
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.cashLogs = db.cashLogs.filter((l) => l.id !== id);
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return existing || null;
+    }
+
+    await deleteDoc(this._userDoc('cashLogs', id));
+    return existing || null;
+  },
+
+  async restoreCashLog(logObj) {
+    if (!logObj) return;
+    const { id, ...rest } = logObj;
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.cashLogs.push({ id: id || genId('cash'), ...rest });
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return;
+    }
+    await setDoc(this._userDoc('cashLogs', id || genId('cash')), rest);
+  },
+
+  async setMonthCashCarryIn(ym, amount) {
+    const cleanAmt = Math.max(0, Math.round(Number(amount) || 0));
+    if (this.mode === 'local') {
+      const db = loadLocalStore();
+      db.months[ym] = { ...(db.months[ym] || {}), cashCarryIn: cleanAmt, updatedAt: Date.now() };
+      saveLocalStore(db);
+      this._reloadLocalSlices();
+      this._notifyState();
+      return;
+    }
+
+    await setDoc(this._userDoc('months', ym), {
+      cashCarryIn: cleanAmt,
+      updatedAt: Date.now()
+    }, { merge: true });
+  },
+
   // --- Month Settings ---
   async saveMonthSettings(ym, settings, saveAsDefault = false) {
+    const existingCarry = Math.max(0, Math.round(Number(this.months[ym]?.cashCarryIn) || 0));
     const payload = {
       income: Math.max(0, Math.round(Number(settings.income) || 0)),
       budget: Math.max(0, Math.round(Number(settings.budget) || 0)),
       limits: settings.limits || {},
+      cashCarryIn: settings.cashCarryIn !== undefined
+        ? Math.max(0, Math.round(Number(settings.cashCarryIn) || 0))
+        : existingCarry,
       updatedAt: Date.now()
     };
 
@@ -1128,7 +1300,7 @@ export const Store = {
       };
     }
 
-    const cols = ['transactions', 'months', 'categories', 'quickTemplates', 'savingsFunds', 'savingsLogs'];
+    const cols = ['transactions', 'months', 'categories', 'quickTemplates', 'savingsFunds', 'savingsLogs', 'cashLogs'];
     const result = {};
     for (const colName of cols) {
       const snap = await getDocs(this._userCol(colName));
@@ -1165,7 +1337,8 @@ export const Store = {
       quickTemplates: Array.isArray(data.quickTemplates) ? data.quickTemplates : DEFAULT_TEMPLATES,
       savingsFunds: Array.isArray(data.savingsFunds) ? data.savingsFunds : [],
       savingsLogs: Array.isArray(data.savingsLogs) ? data.savingsLogs : [],
-      savingsPool: Math.max(0, Math.round(Number(data.savingsPool) || 0))
+      savingsPool: Math.max(0, Math.round(Number(data.savingsPool) || 0)),
+      cashLogs: Array.isArray(data.cashLogs) ? data.cashLogs : []
     };
 
     if (this.mode === 'local') {
@@ -1190,6 +1363,7 @@ export const Store = {
     addArrayOps('quickTemplates', normalized.quickTemplates);
     addArrayOps('savingsFunds', normalized.savingsFunds);
     addArrayOps('savingsLogs', normalized.savingsLogs);
+    addArrayOps('cashLogs', normalized.cashLogs);
     Object.entries(normalized.months).forEach(([monthKey, mVal]) => {
       ops.push({ ref: this._userDoc('months', monthKey), data: mVal });
     });
