@@ -116,6 +116,33 @@
         </div>
       </div>
 
+      <div class="cash-wallet-panel" id="cashWalletPanel">
+        <div class="cash-wallets-pair">
+          <div class="cash-wallet-item">
+            <div class="cash-wallet-icon bank" id="walletBankIcon"></div>
+            <div>
+              <div class="cash-wallet-label">Tài khoản (Lương / CK)</div>
+              <div class="cash-wallet-val" id="walletBankBalance">0 ₫</div>
+              <div class="cash-wallet-sub" id="walletBankSub">Lương tháng trừ chuyển khoản &amp; rút TM</div>
+            </div>
+          </div>
+          <div class="cash-wallet-divider"></div>
+          <div class="cash-wallet-item">
+            <div class="cash-wallet-icon cash" id="walletCashIcon"></div>
+            <div>
+              <div class="cash-wallet-label">Ví Tiền Mặt (Tháng)</div>
+              <div class="cash-wallet-val" id="walletCashBalance">0 ₫</div>
+              <div class="cash-wallet-sub" id="walletCashSub">Chưa rút tiền mặt tháng này</div>
+            </div>
+          </div>
+        </div>
+        <div class="cash-wallet-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="openCashWithdrawBtn">+ Rút tiền mặt</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="openCashDepositBackBtn">Nạp lại TK</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="openCashManageBtn">Lịch sử &amp; Kết chuyển</button>
+        </div>
+      </div>
+
       <div class="dashboard-grid">
         <!-- LEFT COLUMN: QUICK ADD + TRANSACTION LIST -->
         <div class="panel">
@@ -135,6 +162,14 @@
             <div class="type-toggle">
               <button type="button" class="type-btn active-expense" id="typeExpenseBtn">− Chi tiêu</button>
               <button type="button" class="type-btn" id="typeIncomeBtn">+ Thu nhập thêm</button>
+            </div>
+
+            <div class="method-toggle" id="txMethodToggle">
+              <span class="method-toggle-label">Nguồn tiền:</span>
+              <div class="seg-tabs">
+                <button type="button" class="seg-tab active" data-tx-method="bank">Chuyển khoản</button>
+                <button type="button" class="seg-tab" data-tx-method="cash">Tiền mặt</button>
+              </div>
             </div>
 
             <div class="quick-chips-wrap">
@@ -183,6 +218,11 @@
               <input class="form-input" id="txSearchInput" placeholder="Tìm theo tên, ghi chú, danh mục...">
             </div>
             <select class="form-select" id="txCatFilter"></select>
+            <select class="form-select" id="txMethodFilter">
+              <option value="all">Tất cả nguồn</option>
+              <option value="bank">Chuyển khoản</option>
+              <option value="cash">Tiền mặt</option>
+            </select>
           </div>
 
           <div class="tx-list" id="txList"></div>
@@ -464,6 +504,13 @@
             <input class="form-input mono" id="editTxDate" type="date" required>
           </div>
           <div class="form-group full">
+            <label class="form-label" for="editTxMethod">Nguồn tiền</label>
+            <select class="form-select" id="editTxMethod">
+              <option value="bank">Chuyển khoản / Tài khoản</option>
+              <option value="cash">Tiền mặt</option>
+            </select>
+          </div>
+          <div class="form-group full">
             <label class="form-label" for="editTxNote">Ghi chú</label>
             <input class="form-input" id="editTxNote">
           </div>
@@ -473,6 +520,86 @@
           <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CASH WITHDRAW / DEPOSIT BACK -->
+  <div class="modal-overlay" id="cashTransferModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title" id="cashTransferTitle">Rút Tiền Mặt Từ Lương</span>
+        <button type="button" class="icon-btn" data-close-modal="cashTransferModal">✕</button>
+      </div>
+      <form id="cashTransferForm">
+        <div class="modal-body">
+          <div class="dist-info-bar form-group full" id="cashTransferInfo"></div>
+
+          <div class="form-group full">
+            <label class="form-label">Chọn nhanh số tiền</label>
+            <div class="cash-quick-chips">
+              <button type="button" class="cash-quick-chip" data-cash-quick="500000">500k</button>
+              <button type="button" class="cash-quick-chip" data-cash-quick="1000000">1tr</button>
+              <button type="button" class="cash-quick-chip" data-cash-quick="2000000">2tr</button>
+              <button type="button" class="cash-quick-chip" data-cash-quick="3000000">3tr</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="cashTransferAmount">Số tiền (₫)</label>
+            <input class="form-input mono" id="cashTransferAmount" placeholder="vd: 1tr hoặc 500k" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cashTransferDate">Ngày</label>
+            <input class="form-input mono" id="cashTransferDate" type="date" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="cashTransferNote">Ghi chú (tùy chọn)</label>
+            <input class="form-input" id="cashTransferNote" placeholder="vd: Rút ATM chi tiêu tuần...">
+          </div>
+
+          <div class="cash-preview-bar form-group full" id="cashTransferPreview"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="cashTransferModal">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="cashTransferSubmitBtn">Xác nhận</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CASH HISTORY & CARRY-FORWARD -->
+  <div class="modal-overlay" id="cashHistoryModal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <span class="modal-title" id="cashHistoryTitle">Lịch Sử &amp; Kết Chuyển Tiền Mặt</span>
+        <button type="button" class="icon-btn" data-close-modal="cashHistoryModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cash-carry-box form-group full">
+          <div class="cash-carry-row">
+            <div>
+              <div style="font-size:13px;font-weight:600;color:var(--text)">Tiền mặt đầu tháng mang sang</div>
+              <div class="kpi-sub" id="cashCarryInDisplay">0 ₫</div>
+            </div>
+            <form class="cash-carry-form" id="cashCarryInForm">
+              <input class="form-input mono" id="cashCarryInInput" placeholder="0 hoặc 500k" style="width:130px;padding:6px 8px;font-size:12.5px">
+              <button type="submit" class="btn btn-sm btn-secondary">Lưu</button>
+            </form>
+          </div>
+          <div class="cash-carry-row" style="padding-top:10px;border-top:1px solid var(--border)">
+            <div style="font-size:12.5px;color:var(--text-2)" id="carryForwardInfo">Tiền mặt còn dư tháng này: 0 ₫</div>
+            <button type="button" class="btn btn-sm btn-primary" id="carryForwardCashBtn">Kết chuyển sang tháng sau →</button>
+          </div>
+        </div>
+
+        <div class="form-group full">
+          <label class="form-label">Lịch sử rút / nạp lại tài khoản trong tháng</label>
+          <div class="tx-list" id="cashLogsList" style="max-height:260px;border:1px solid var(--border);border-radius:var(--radius-sm)"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="cashHistoryModal">Đóng</button>
+      </div>
     </div>
   </div>
 

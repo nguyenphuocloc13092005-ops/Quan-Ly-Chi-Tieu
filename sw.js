@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chitieu-v5.0.0';
+const CACHE_NAME = 'chitieu-v5.2.0';
 
 const APP_SHELL_ASSETS = [
   './',
